@@ -1,0 +1,15 @@
+# HR exports and generated charts contain employee names - never commit them
+data/
+output/
+*.xlsx
+*.xlsm
+*.pdf
+
+# local settings (absolute paths)
+orgchart_gui_settings.json
+
+# build / env
+.venv/
+build/
+dist/
+__pycache__/

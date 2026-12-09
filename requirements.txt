@@ -1,0 +1,4 @@
+openpyxl
+reportlab
+# openpyxl uses defusedxml automatically to block XML bombs in untrusted .xlsx files
+defusedxml
