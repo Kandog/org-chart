@@ -8,7 +8,9 @@ Rules
 * One box per Job Code (and Position Title) under the same manager box.
 * Each box shows: Position Title, (Job Code) count, then one line per seat:
   "Legal First Name Legal Last Name", or VACANT when Person ID External is empty.
-* Boxes are linked through "Reports To Position ID" -> "Position ID".
+* Boxes are linked through "Reports To Position ID" -> "Position ID", or, in files
+  without it, "Manager ID" (the manager's Person ID External) -> that person's position.
+* A person row with no Position ID still gets its own box (titled by "Job Title").
 * Temporary positions (Position_Employment Type contains "Temporary") get their
   own dashed box, like the dotted boxes in the sample chart.
 * Boxes that have direct reports are drawn with a double border.
@@ -16,7 +18,7 @@ Rules
   matched ignoring "Interim", "of" and text in brackets); their reports are merged below.
 * Approved Core Complement = number of distinct Position IDs whose
   Position_Employment Type is "Regular ..." (override with --complement).
-* Name codes (see legend): l = on leave (Employment Status contains "leave"),
+* Name codes (see legend): l = on leave (Employment Status "Unpaid Leave" or "Paid Leave"),
   PT = part-time (employment type "Part Time" or FTE < 1), tt/ttf = temporary
   transfer (same Person ID External in a regular and a temporary position).
   An optional "Org Chart Code" column adds codes by hand, e.g. "l" or "ttf0502".
@@ -51,6 +53,7 @@ from reportlab.pdfgen import canvas
 # ---------------------------------------------------------------- column names
 COL_POS_ID = "Position ID"
 COL_TITLE = "Position Title"
+COL_JOB_TITLE = "Job Title"       # used when Position Title is blank or missing
 COL_FIRST = "Legal First Name"
 COL_LAST = "Legal Last Name"
 COL_JOB = "Job Code"
@@ -58,13 +61,19 @@ COL_DEPT = "Department Name"
 COL_DIV = "Division Name"
 COL_MANAGER = "Manager Name"
 COL_REPORTS_TO = "Reports To Position ID"
+COL_MANAGER_ID = "Manager ID"     # used when Reports To Position ID is missing: the manager's Person ID External
 COL_PERSON = "Person ID External"
 COL_EMP_TYPE = "Position_Employment Type"
 COL_STATUS = "Employment Status"
 COL_FTE = "FTE"
 COL_CODE = "Org Chart Code"   # optional column: codes typed in by hand, e.g. "l" or "tt1498"
 
-REQUIRED = [COL_POS_ID, COL_TITLE, COL_FIRST, COL_LAST, COL_JOB, COL_REPORTS_TO, COL_PERSON]
+LEAVE_STATUSES = {"unpaid leave", "paid leave"}   # Employment Status values shown as "(l)"
+
+REQUIRED = [COL_POS_ID, COL_FIRST, COL_LAST, COL_JOB, COL_PERSON]
+NO_POSITION = "no position: "        # id prefix for a person row without a Position ID
+OUTSIDE_MANAGER = "manager: "        # id prefix for a Manager ID that isn't in the file
+REQUIRED_ONE_OF =[(COL_TITLE, COL_JOB_TITLE), (COL_REPORTS_TO, COL_MANAGER_ID)]
 
 # ---------------------------------------------------------------- layout (points)
 BOX_W = 160          # box width
@@ -101,7 +110,7 @@ class Seat:
 
     @property
     def label(self) -> str:
-        return f"{self.name} ({', '.join(self.codes)})" if self.codes else self.name
+        return f"{self.name}({', '.join(self.codes)})" if self.codes else self.name
 
 
 @dataclass
@@ -117,6 +126,8 @@ class Box:
 
     def header(self) -> list[str]:
         if self.external:
+            if self.job.startswith(OUTSIDE_MANAGER):
+                return [self.title]   # only a person is known, not their position
             return [self.title, f"(Position {self.job})"]
         return [self.title, f"({self.job}) {len(self.seats)}"]
 
@@ -156,7 +167,7 @@ def _row_codes(person, status, fte, emp_type, manual) -> list[str]:
     if not person:
         return codes
     status = _clean(status).lower()
-    if "leave" in status or status in {"loa", "on leave"}:
+    if status in LEAVE_STATUSES:
         codes.append("l")
     emp_type = _clean(emp_type).lower().replace("-", " ")
     try:
@@ -215,28 +226,34 @@ def _read_rows(path: Path, ws) -> list[Seat]:
         raise ValueError(f"{path.name}: the first worksheet is empty")
     header = [_clean(h) for h in first]
     missing = [c for c in REQUIRED if c not in header]
+    missing += [" or ".join(alts) for alts in REQUIRED_ONE_OF if not any(a in header for a in alts)]
     if missing:
         raise ValueError(f"{path.name}: missing columns {missing}")
     idx = {h: i for i, h in enumerate(header)}
+    by_manager_id = COL_REPORTS_TO not in idx
 
     def get(row, col):
         i = idx.get(col)
         return row[i] if i is not None and i < len(row) else None
 
     seats = []
+    manager_ids: list[str] = []
     for row in rows:
         pos_id = _norm_id(get(row, COL_POS_ID))
-        if not pos_id:
-            continue
         person = _norm_id(get(row, COL_PERSON))
+        if not pos_id:
+            if not person:
+                continue
+            pos_id = f"{NO_POSITION}{person}"   # a person with no position, e.g. a co-op student
         first, last = _clean(get(row, COL_FIRST)), _clean(get(row, COL_LAST))
         name = f"{first} {last}".strip() if person else None
         if person and not name:
             name = f"Person {person}"
+        manager_ids.append(_norm_id(get(row, COL_MANAGER_ID)))
         seats.append(Seat(
             pos_id=pos_id,
             reports_to=_norm_id(get(row, COL_REPORTS_TO)),
-            title=_clean(get(row, COL_TITLE)),
+            title=_clean(get(row, COL_TITLE)) or _clean(get(row, COL_JOB_TITLE)),
             job=_norm_job(get(row, COL_JOB)),
             name=name,
             last=last,
@@ -249,8 +266,24 @@ def _read_rows(path: Path, ws) -> list[Seat]:
             division=_clean(get(row, COL_DIV)),
             department=_clean(get(row, COL_DEPT)),
         ))
+    if by_manager_id:
+        _link_by_manager_id(seats, manager_ids)
     _add_transfer_codes(seats)   # across the whole file, so transfers between divisions show
     return seats
+
+
+def _link_by_manager_id(seats: list[Seat], manager_ids: list[str]) -> None:
+    """Files without "Reports To Position ID" give "Manager ID": the manager's
+    Person ID External. Point each seat at that person's position (their regular
+    one if they hold several). A manager not in the file gets a placeholder id,
+    drawn as the grey "Reports To" box with the Manager Name."""
+    position_of: dict[str, str] = {}
+    for s in sorted(seats, key=lambda s: s.temporary):   # regular positions win
+        if s.person_id:
+            position_of.setdefault(s.person_id, s.pos_id)
+    for s, mid in zip(seats, manager_ids):
+        if mid:
+            s.reports_to = position_of.get(mid, f"{OUTSIDE_MANAGER}{mid}")
 
 
 @dataclass
@@ -648,8 +681,6 @@ def draw_box(c: canvas.Canvas, x, y_top, w, h, box: Box, page_h):
 
 LEGEND_CODES = [
     ("l", "on leave"),
-    ("tt", "temporary transfer to"),
-    ("ttf", "temporary transfer from"),
     ("PT", "part-time"),
 ]
 LEGEND_BOXES = [
@@ -833,12 +864,16 @@ def chart_pages(chart: Chart, page: str, split: bool, first_page: int) -> list[P
 
 def chart_stats(chart: Chart, complement: int | None) -> tuple[str, str]:
     seats = chart.seats
-    positions = {s.pos_id for s in seats}
+    positions = {s.pos_id for s in seats if not s.pos_id.startswith(NO_POSITION)}
     filled = len({s.person_id for s in seats if s.person_id})
     vacant = sum(1 for s in seats if not s.name)
     if complement is None:
-        # approved core complement = regular positions (not temporary, not students)
-        complement = len({s.pos_id for s in seats if "regular" in s.emp_type.lower()})
+        if any(s.emp_type for s in seats):
+            # approved core complement = regular positions (not temporary, not students)
+            complement = len({s.pos_id for s in seats if "regular" in s.emp_type.lower()})
+        else:
+            # no Position_Employment Type in the file: count every position
+            complement = len(positions)
     return (f"Approved Core Complement: {complement}",
             f"Positions: {len(positions)}   Employees: {filled}   Vacant: {vacant}")
 

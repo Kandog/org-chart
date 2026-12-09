@@ -83,6 +83,8 @@ The program remembers your folders and options for next time.
   Development*), and their staff are drawn underneath the pair.
 - **Grey box at the top**: the person this division reports to, whose
   position is outside the division (for example the General Manager).
+- **People with no Position ID** (for example co-op students) still get a
+  box, titled with their *Job Title*, under their manager.
 - **Title**: the Division Name and Department Name without their prefix, for
   example *COR-Technology Innovation and Services Division* and
   *COR-Corporate Services Department* become *Technology Innovation and
@@ -94,10 +96,14 @@ The program remembers your folders and options for next time.
 
 | Code | Meaning | How it's decided |
 |---|---|---|
-| `l` | on leave | *Employment Status* contains "leave" |
+| `l` | on leave | *Employment Status* is "Unpaid Leave" or "Paid Leave" (for example *Scott Simpson(l)*) |
 | `tt####` | temporary transfer **to** job #### | the same person (same *Person ID External*) is also in a temporary position; shown on their home position |
 | `ttf####` | temporary transfer **from** job #### | shown on the temporary position, pointing back to their home job |
 | `PT` | part-time | *Position_Employment Type* says "Part Time", or *FTE* is less than 1 |
+
+The code is written right after the name, for example *Scott Simpson(l)* or
+*Jane Doe(l, PT)*. The legend on the chart lists `l` and `PT`; the `tt`/`ttf`
+transfer codes still appear on names but aren't listed in the legend.
 
 The HR export doesn't always contain this information. To add a code by
 hand, add a column called **`Org Chart Code`** to the Excel file and type
@@ -108,6 +114,7 @@ the code on that person's row (for example `l`, `ttf0502`, or `l, PT`).
 If you leave it blank, it's the number of **different Position IDs in the
 division whose *Position_Employment Type* starts with "Regular"**. Temporary and student
 positions aren't counted, and a position shared by two people counts once.
+If the file has no *Position_Employment Type* column, every Position ID counts.
 If the approved number is different, type it in the option box.
 
 ### Excel columns
@@ -119,11 +126,11 @@ The first sheet is used, and the first row must be the column headings.
 | Column | Used for |
 |---|---|
 | Position ID | Unique ID of the position |
-| Position Title | Box title |
+| Position Title (or Job Title) | Box title. *Job Title* is used if there is no Position Title. |
 | Job Code | Groups positions into one box (shown as 4 digits, e.g. `0050`) |
 | Legal First Name, Legal Last Name | Names in the box |
-| Person ID External | Who is in the position. **Empty means VACANT.** |
-| Reports To Position ID | The *Position ID* of the manager's position. This draws the lines. |
+| Person ID External | Who is in the position. **Empty means VACANT.** A person with no Position ID still gets a box. |
+| Manager ID (or Reports To Position ID) | Draws the lines. *Manager ID* is the manager's *Person ID External*. Older files can use *Reports To Position ID* (the manager's *Position ID*) instead. |
 
 **Optional** (used if present):
 
@@ -146,7 +153,7 @@ Other columns are ignored.
 | `ERROR ...: missing columns [...]` | The Excel headings don't match. Check the spelling of the required columns above. |
 | `ERROR` mentioning *Permission denied* | The PDF is open in a PDF viewer. Close it and generate again. |
 | "No Excel files (.xlsx) in this folder" | The folder has no `.xlsx` files. Old `.xls` files aren't supported; open them in Excel and use **Save As** with *Excel Workbook (.xlsx)*. |
-| A box is in the wrong place | Check *Reports To Position ID* for that row in Excel. Lines follow that column only. |
+| A box is in the wrong place | Check *Manager ID* for that row in Excel: it must be the manager's *Person ID External*. (In older files with *Reports To Position ID*, lines follow that column instead.) |
 | A person is missing or shows VACANT | Check that *Person ID External* is filled in for that row. |
 | Interim box isn't beside the real position | The two must report to the same manager, and the titles must match apart from the word "Interim"/"Acting", "of", commas and text in brackets. |
 

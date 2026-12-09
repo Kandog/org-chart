@@ -125,7 +125,7 @@ class App(tk.Tk):
         f = ttk.Frame(op)
         f.grid(row=4, column=1, columnspan=3, sticky="w")
         ttk.Entry(f, textvariable=self.complement, width=10).pack(side="left", padx=6)
-        ttk.Label(f, text="leave blank to count Regular positions per division (a number is used only for a one-division file)",
+        ttk.Label(f, text="leave blank to count positions per division from the data (a number is used only for a one-division file)",
                   foreground="#555").pack(side="left")
 
         ttk.Label(op, text="Logo:").grid(row=5, column=0, sticky="w", **pad)
