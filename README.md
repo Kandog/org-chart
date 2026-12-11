@@ -47,7 +47,7 @@ Division Name are charted by their Department Name instead.
 With **PDF output** set to *All divisions in one PDF* (the default), each
 Excel file becomes one PDF named `<file name>_orgchart.pdf`, for example
 `TIS.xlsx` becomes `TIS_orgchart.pdf`. The divisions follow each other,
-sorted by department, and the PDF's bookmarks list them so you can jump to
+sorted by the full Division Name (so `CAO-...` comes before `COR-...`), and the PDF's bookmarks list them so you can jump to
 one. With *One PDF per division*, each division becomes its own PDF in a
 folder named `<file name>_orgchart`, for example
 `Positions_count_orgchart\COR-Technology Innovation and Services Division.pdf`.
@@ -69,9 +69,14 @@ The program remembers your folders and options for next time.
 
 ### Reading the chart
 
-- **Each box** is one job under one manager:
-  - Position Title
-  - `(Job Code)` followed by the number of positions in the box
+- **Each box** is one *Job Title* under one manager. People with the same
+  Job Title but a different *Manager ID* are in separate boxes.
+  Anyone who has people reporting to them gets a box of their own, even if
+  others under the same manager have the same Job Title (for example, three
+  *Deputy Fire Chief* boxes, each with its own team below).
+  - Job Title
+  - `(Job Code)` followed by the number of positions in the box (just the
+    number if people in the box have different job codes)
   - One line per position: the employee's legal first and last name, or
     **VACANT** if nobody is in it
 - **Double border**: the position has people reporting to it.
@@ -83,8 +88,8 @@ The program remembers your folders and options for next time.
   Development*), and their staff are drawn underneath the pair.
 - **Grey box at the top**: the person this division reports to, whose
   position is outside the division (for example the General Manager).
-- **People with no Position ID** (for example co-op students) still get a
-  box, titled with their *Job Title*, under their manager.
+- **People with no Position ID** (for example co-op students) are still
+  shown, in the box for their Job Title under their manager.
 - **Title**: the Division Name and Department Name without their prefix, for
   example *COR-Technology Innovation and Services Division* and
   *COR-Corporate Services Department* become *Technology Innovation and
@@ -126,11 +131,11 @@ The first sheet is used, and the first row must be the column headings.
 | Column | Used for |
 |---|---|
 | Position ID | Unique ID of the position |
-| Position Title (or Job Title) | Box title. *Job Title* is used if there is no Position Title. |
-| Job Code | Groups positions into one box (shown as 4 digits, e.g. `0050`) |
+| Job Title (or Position Title) | Groups people into one box, and is the box title. *Position Title* is used if there is no Job Title. |
+| Job Code | Shown under the title (as 4 digits, e.g. `0050`) |
 | Legal First Name, Legal Last Name | Names in the box |
 | Person ID External | Who is in the position. **Empty means VACANT.** A person with no Position ID still gets a box. |
-| Manager ID (or Reports To Position ID) | Draws the lines. *Manager ID* is the manager's *Person ID External*. Older files can use *Reports To Position ID* (the manager's *Position ID*) instead. |
+| Manager ID | The manager's *Person ID External*. Draws the lines, and splits a Job Title into separate boxes when people have different managers. |
 
 **Optional** (used if present):
 
@@ -153,7 +158,7 @@ Other columns are ignored.
 | `ERROR ...: missing columns [...]` | The Excel headings don't match. Check the spelling of the required columns above. |
 | `ERROR` mentioning *Permission denied* | The PDF is open in a PDF viewer. Close it and generate again. |
 | "No Excel files (.xlsx) in this folder" | The folder has no `.xlsx` files. Old `.xls` files aren't supported; open them in Excel and use **Save As** with *Excel Workbook (.xlsx)*. |
-| A box is in the wrong place | Check *Manager ID* for that row in Excel: it must be the manager's *Person ID External*. (In older files with *Reports To Position ID*, lines follow that column instead.) |
+| A box is in the wrong place | Check *Manager ID* for that row in Excel: it must be the manager's *Person ID External*. |
 | A person is missing or shows VACANT | Check that *Person ID External* is filled in for that row. |
 | Interim box isn't beside the real position | The two must report to the same manager, and the titles must match apart from the word "Interim"/"Acting", "of", commas and text in brackets. |
 

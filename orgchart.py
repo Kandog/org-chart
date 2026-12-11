@@ -5,12 +5,14 @@ chart per "Division Name" (or one PDF per division with --pdf per-division).
 
 Rules
 -----
-* One box per Job Code (and Position Title) under the same manager box.
-* Each box shows: Position Title, (Job Code) count, then one line per seat:
+* One box per Job Title and Manager ID: people with the same Job Title share a
+  box, split into separate boxes when they have different Manager IDs.
+* Anyone with someone reporting to them gets a box of their own, even when
+  others under the same manager have the same Job Title.
+* Each box shows: Job Title, (Job Code) count, then one line per seat:
   "Legal First Name Legal Last Name", or VACANT when Person ID External is empty.
-* Boxes are linked through "Reports To Position ID" -> "Position ID", or, in files
-  without it, "Manager ID" (the manager's Person ID External) -> that person's position.
-* A person row with no Position ID still gets its own box (titled by "Job Title").
+* Boxes are linked through "Manager ID" (the manager's Person ID External) ->
+  that person's box.
 * Temporary positions (Position_Employment Type contains "Temporary") get their
   own dashed box, like the dotted boxes in the sample chart.
 * Boxes that have direct reports are drawn with a double border.
@@ -53,15 +55,14 @@ from reportlab.pdfgen import canvas
 # ---------------------------------------------------------------- column names
 COL_POS_ID = "Position ID"
 COL_TITLE = "Position Title"
-COL_JOB_TITLE = "Job Title"       # used when Position Title is blank or missing
+COL_JOB_TITLE = "Job Title"       # box title (Position Title is used when Job Title is blank or missing)
 COL_FIRST = "Legal First Name"
 COL_LAST = "Legal Last Name"
 COL_JOB = "Job Code"
 COL_DEPT = "Department Name"
 COL_DIV = "Division Name"
 COL_MANAGER = "Manager Name"
-COL_REPORTS_TO = "Reports To Position ID"
-COL_MANAGER_ID = "Manager ID"     # used when Reports To Position ID is missing: the manager's Person ID External
+COL_MANAGER_ID = "Manager ID"     # the manager's Person ID External
 COL_PERSON = "Person ID External"
 COL_EMP_TYPE = "Position_Employment Type"
 COL_STATUS = "Employment Status"
@@ -70,10 +71,10 @@ COL_CODE = "Org Chart Code"   # optional column: codes typed in by hand, e.g. "l
 
 LEAVE_STATUSES = {"unpaid leave", "paid leave"}   # Employment Status values shown as "(l)"
 
-REQUIRED = [COL_POS_ID, COL_FIRST, COL_LAST, COL_JOB, COL_PERSON]
+REQUIRED = [COL_POS_ID, COL_FIRST, COL_LAST, COL_JOB, COL_PERSON, COL_MANAGER_ID]
 NO_POSITION = "no position: "        # id prefix for a person row without a Position ID
 OUTSIDE_MANAGER = "manager: "        # id prefix for a Manager ID that isn't in the file
-REQUIRED_ONE_OF =[(COL_TITLE, COL_JOB_TITLE), (COL_REPORTS_TO, COL_MANAGER_ID)]
+REQUIRED_ONE_OF = [(COL_JOB_TITLE, COL_TITLE)]
 
 # ---------------------------------------------------------------- layout (points)
 BOX_W = 160          # box width
@@ -129,6 +130,8 @@ class Box:
             if self.job.startswith(OUTSIDE_MANAGER):
                 return [self.title]   # only a person is known, not their position
             return [self.title, f"(Position {self.job})"]
+        if not self.job:   # several job codes share this Job Title
+            return [self.title, str(len(self.seats))]
         return [self.title, f"({self.job}) {len(self.seats)}"]
 
     def names(self) -> list[str]:
@@ -230,7 +233,6 @@ def _read_rows(path: Path, ws) -> list[Seat]:
     if missing:
         raise ValueError(f"{path.name}: missing columns {missing}")
     idx = {h: i for i, h in enumerate(header)}
-    by_manager_id = COL_REPORTS_TO not in idx
 
     def get(row, col):
         i = idx.get(col)
@@ -252,8 +254,8 @@ def _read_rows(path: Path, ws) -> list[Seat]:
         manager_ids.append(_norm_id(get(row, COL_MANAGER_ID)))
         seats.append(Seat(
             pos_id=pos_id,
-            reports_to=_norm_id(get(row, COL_REPORTS_TO)),
-            title=_clean(get(row, COL_TITLE)) or _clean(get(row, COL_JOB_TITLE)),
+            reports_to="",   # filled in from Manager ID below
+            title=_clean(get(row, COL_JOB_TITLE)) or _clean(get(row, COL_TITLE)),
             job=_norm_job(get(row, COL_JOB)),
             name=name,
             last=last,
@@ -266,16 +268,14 @@ def _read_rows(path: Path, ws) -> list[Seat]:
             division=_clean(get(row, COL_DIV)),
             department=_clean(get(row, COL_DEPT)),
         ))
-    if by_manager_id:
-        _link_by_manager_id(seats, manager_ids)
+    _link_by_manager_id(seats, manager_ids)
     _add_transfer_codes(seats)   # across the whole file, so transfers between divisions show
     return seats
 
 
 def _link_by_manager_id(seats: list[Seat], manager_ids: list[str]) -> None:
-    """Files without "Reports To Position ID" give "Manager ID": the manager's
-    Person ID External. Point each seat at that person's position (their regular
-    one if they hold several). A manager not in the file gets a placeholder id,
+    """"Manager ID" is the manager's Person ID External. Point each seat at that
+    person's position (their regular one if they hold several). A manager not in the file gets a placeholder id,
     drawn as the grey "Reports To" box with the Manager Name."""
     position_of: dict[str, str] = {}
     for s in sorted(seats, key=lambda s: s.temporary):   # regular positions win
@@ -296,16 +296,14 @@ class Chart:
 
 def split_by_division(seats: list[Seat], fallback: str) -> list[Chart]:
     """One chart per Division Name. Rows with no division are grouped by their
-    Department Name instead. Sorted by department, then division."""
+    Department Name instead. Sorted by the full Division Name, e.g. "CAO-..." before "COR-..."."""
     groups: dict[tuple[str, str], list[Seat]] = {}
     for s in seats:
         groups.setdefault((s.department, s.division), []).append(s)
     by_div: dict[str, list[Seat]] = {}
-    sort_key: dict[str, tuple] = {}
     for (dept, div), ss in groups.items():
         key = div or dept or fallback
         by_div.setdefault(key, []).extend(ss)
-        sort_key.setdefault(key, (dept.lower(), div != "", div.lower()))
     charts = []
     for key, ss in by_div.items():
         div = Counter(s.division for s in ss).most_common(1)[0][0]
@@ -313,36 +311,47 @@ def split_by_division(seats: list[Seat], fallback: str) -> list[Chart]:
         parts = [_strip_prefix(x) for x in (div, dept[0][0] if dept else "") if x]
         parts = list(dict.fromkeys(parts))            # "Data Migration – Data Migration" -> once
         charts.append(Chart(key, " – ".join(parts) or fallback, ss))
-    charts.sort(key=lambda ch: sort_key[ch.key])
+    charts.sort(key=lambda ch: ch.key.lower())
     return charts
 
 
 # ================================================================= tree build
-def _group(seats: list[Seat]) -> list[Box]:
-    """Group seats into boxes by (job code, temporary), keeping first-seen order."""
+def _group(seats: list[Seat], with_reports: set[str] = frozenset()) -> list[Box]:
+    """Group seats into boxes by (Job Title, manager, temporary), keeping
+    first-seen order: the same Job Title under different managers is split.
+    with_reports: positions someone reports to; each of those gets a box of its
+    own, even when others have the same Job Title."""
     groups: dict[tuple, list[Seat]] = {}
     for s in seats:
-        groups.setdefault((s.job, s.temporary), []).append(s)
+        own = (s.pos_id, s.person_id) if s.pos_id in with_reports else None
+        groups.setdefault((s.title.lower(), s.reports_to, s.temporary, own), []).append(s)
     boxes = []
-    for (job, temp), ss in groups.items():
+    for (_, _, temp, _), ss in groups.items():
         title = Counter(s.title for s in ss).most_common(1)[0][0]
+        jobs = Counter(s.job for s in ss if s.job)
+        job = jobs.most_common(1)[0][0] if len(jobs) == 1 else ""
         boxes.append(Box(title=title, job=job, seats=ss, temporary=temp))
     return boxes
 
 
 def build_tree(seats: list[Seat]) -> list[Box]:
     pos_ids = {s.pos_id for s in seats}
+    managers = {s.reports_to for s in seats} & pos_ids   # positions with someone reporting to them
     by_parent: dict[str, list[Seat]] = {}
     for s in seats:
         by_parent.setdefault(s.reports_to, []).append(s)
 
-    visited: set[str] = set()
+    placed: set[int] = set()      # rows already in a box (by id(); one position can
+                                  # be shared by people under different managers)
+    expanded: set[str] = set()    # positions whose reports are already drawn
 
     def attach(box: Box):
-        mine = {s.pos_id for s in box.seats} - visited
-        visited.update(mine)
-        kids = [s for pid in sorted(mine) for s in by_parent.get(pid, []) if s.pos_id not in visited]
-        box.children = _group(kids)
+        placed.update(id(s) for s in box.seats)
+        mine = {s.pos_id for s in box.seats} - expanded
+        expanded.update(mine)
+        kids = [s for pid in sorted(mine) for s in by_parent.get(pid, []) if id(s) not in placed]
+        placed.update(id(s) for s in kids)
+        box.children = _group(kids, managers)
         for c in box.children:
             attach(c)
 
@@ -354,12 +363,12 @@ def build_tree(seats: list[Seat]) -> list[Box]:
         if s.reports_to not in pos_ids or s.reports_to == s.pos_id:
             outside.setdefault(s.reports_to, []).append(s)
     for ext_id, ss in outside.items():
-        kids = _group(ss)
+        kids = _group(ss, managers)
         if ext_id and ext_id != ss[0].pos_id:
             mgr = Counter(s.manager_name for s in ss if s.manager_name).most_common(1)
             ext_seat = Seat(ext_id, "", "", ext_id, mgr[0][0] if mgr else None, "", False, "")
             top = Box(title="Reports To", job=ext_id, seats=[ext_seat], external=True, children=kids)
-            visited.add(ext_id)
+            expanded.add(ext_id)
             for k in kids:
                 attach(k)
             roots.append(top)
@@ -369,17 +378,18 @@ def build_tree(seats: list[Seat]) -> list[Box]:
             roots.extend(kids)
 
     # Anything left over sits in a reporting cycle; show it as extra roots.
-    leftover = [s for s in seats if s.pos_id not in visited]
+    leftover = [s for s in seats if id(s) not in placed]
     while leftover:
-        b = _group([leftover[0]])[0]
-        b.seats = [s for s in leftover if s.pos_id == leftover[0].pos_id]
+        b = _group([leftover[0]], managers)[0]
+        b.seats = [s for s in leftover if s.pos_id == leftover[0].pos_id
+                   and s.reports_to == leftover[0].reports_to and s.title == leftover[0].title]
         attach(b)
         roots.append(b)
-        leftover = [s for s in seats if s.pos_id not in visited]
+        leftover = [s for s in seats if id(s) not in placed]
 
     def sort_rec(b: Box):
         # managers (boxes with reports) first, then by job code
-        b.children.sort(key=lambda c: (not c.children, c.job, c.temporary))
+        b.children.sort(key=lambda c: (not c.children, c.title.lower(), c.job, c.temporary))
         for c in b.children:
             sort_rec(c)
 
@@ -760,7 +770,9 @@ def paginate(roots: list[Box], max_w: float, max_h: float, first_page: int = 1) 
             pages.append(PageSpec([top(heads)], crumbs, from_ref))
             return
         clusters, leaves = row_clusters([c for b in heads for c in b.children])
-        if len(heads) == 1 and len(clusters) == 1 and not leaves and len(chain) < 3:
+        chain_h = sum(box_height(b) + V_GAP for b in [*chain, heads[0]])
+        if (len(heads) == 1 and len(clusters) == 1 and not leaves and len(chain) < 3
+                and chain_h <= max_h / 3):
             # only one branch below: keep this manager on top of that branch's pages
             do_group(clusters[0], crumbs, from_ref, [*chain, heads[0]])
             return
