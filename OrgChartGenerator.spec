@@ -10,7 +10,7 @@ a = Analysis(
     hookspath=[],
     hooksconfig={},
     runtime_hooks=[],
-    excludes=[],
+    excludes=['socket', '_socket', 'ssl', '_ssl', 'select', 'selectors', 'asyncio', '_asyncio', '_overlapped', 'ftplib', 'http', 'xmlrpc', 'smtplib', 'socketserver', 'multiprocessing', '_multiprocessing'],
     noarchive=False,
     optimize=0,
 )
