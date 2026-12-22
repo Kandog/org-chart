@@ -1,25 +1,31 @@
 """Generate org chart PDFs from HR Excel exports.
 
-Every *.xlsx file in the data folder becomes one PDF in the output folder, with a
-chart per "Division Name" (or one PDF per division with --pdf per-division).
+Every *.xlsx file in the data folder becomes one PDF in the output folder. A file
+with the Mayor's position (Position ID 12007, Job Code MA01, Job Title Mayor) is
+one chart that starts at the Mayor: everyone who reports to the Mayor, everyone
+who reports to them, and so on. A file without it gets a chart per "Division Name"
+(and --pdf per-division always makes one PDF per division).
 
 Rules
 -----
-* One box per Job Title and Manager ID: people with the same Job Title share a
-  box, split into separate boxes when they have different Manager IDs.
-* Anyone with someone reporting to them gets a box of their own, even when
-  others under the same manager have the same Job Title.
+* Boxes are linked through "Reports To Position ID" -> the box holding that
+  "Position ID".
+* One box per Job Code and Reports To Position ID: rows with the same Job Code
+  reporting to the same position share a box.
+* A position with someone reporting to it gets a box of its own, even when
+  others under the same position have the same Job Code.
 * Each box shows: Job Title, (Job Code) count, then one line per seat:
-  "Legal First Name Legal Last Name", or VACANT when Person ID External is empty.
-* Boxes are linked through "Manager ID" (the manager's Person ID External) ->
-  that person's box.
+  "Legal First Name Legal Last Name", or VACANT when both names are empty.
 * Temporary positions (Position_Employment Type contains "Temporary") get their
   own dashed box, like the dotted boxes in the sample chart.
 * Boxes that have direct reports are drawn with a double border.
 * An "Interim"/"Acting" position is drawn right beside its real position (titles
-  matched ignoring "Interim", "of" and text in brackets); their reports are merged below.
-* Approved Core Complement = number of distinct Position IDs whose
-  Position_Employment Type is "Regular ..." (override with --complement).
+  matched ignoring "Interim", "of" and text in brackets); each keeps its own reports below it.
+* Approved Core Complement (shown only with --show-complement) = number of distinct
+  Position IDs whose Position_Employment Type is "Regular ..." (override with --complement).
+* Page titles: "<Division Name> - <Department Name>" without their prefix, e.g.
+  "Revenue Division - Financial Services Department"; on the Mayor's chart each
+  page uses the Division and Department most of its seats are in.
 * Name codes (see legend): l = on leave (Employment Status "Unpaid Leave" or "Paid Leave"),
   PT = part-time (employment type "Part Time" or FTE < 1), tt/ttf = temporary
   transfer (same Person ID External in a regular and a temporary position).
@@ -62,7 +68,7 @@ COL_JOB = "Job Code"
 COL_DEPT = "Department Name"
 COL_DIV = "Division Name"
 COL_MANAGER = "Manager Name"
-COL_MANAGER_ID = "Manager ID"     # the manager's Person ID External
+COL_REPORTS_TO = "Reports To Position ID"
 COL_PERSON = "Person ID External"
 COL_EMP_TYPE = "Position_Employment Type"
 COL_STATUS = "Employment Status"
@@ -71,9 +77,11 @@ COL_CODE = "Org Chart Code"   # optional column: codes typed in by hand, e.g. "l
 
 LEAVE_STATUSES = {"unpaid leave", "paid leave"}   # Employment Status values shown as "(l)"
 
-REQUIRED = [COL_POS_ID, COL_FIRST, COL_LAST, COL_JOB, COL_PERSON, COL_MANAGER_ID]
+REQUIRED = [COL_POS_ID, COL_FIRST, COL_LAST, COL_JOB, COL_REPORTS_TO]
 NO_POSITION = "no position: "        # id prefix for a person row without a Position ID
-OUTSIDE_MANAGER = "manager: "        # id prefix for a Manager ID that isn't in the file
+
+# The chart always starts here; found by Position ID, else Job Code, else Job Title.
+ROOT_POS_ID, ROOT_JOB, ROOT_TITLE = "12007", "MA01", "Mayor"
 REQUIRED_ONE_OF = [(COL_JOB_TITLE, COL_TITLE)]
 
 # ---------------------------------------------------------------- layout (points)
@@ -127,8 +135,6 @@ class Box:
 
     def header(self) -> list[str]:
         if self.external:
-            if self.job.startswith(OUTSIDE_MANAGER):
-                return [self.title]   # only a person is known, not their position
             return [self.title, f"(Position {self.job})"]
         if not self.job:   # several job codes share this Job Title
             return [self.title, str(len(self.seats))]
@@ -239,22 +245,18 @@ def _read_rows(path: Path, ws) -> list[Seat]:
         return row[i] if i is not None and i < len(row) else None
 
     seats = []
-    manager_ids: list[str] = []
     for row in rows:
         pos_id = _norm_id(get(row, COL_POS_ID))
         person = _norm_id(get(row, COL_PERSON))
-        if not pos_id:
-            if not person:
-                continue
-            pos_id = f"{NO_POSITION}{person}"   # a person with no position, e.g. a co-op student
         first, last = _clean(get(row, COL_FIRST)), _clean(get(row, COL_LAST))
-        name = f"{first} {last}".strip() if person else None
-        if person and not name:
-            name = f"Person {person}"
-        manager_ids.append(_norm_id(get(row, COL_MANAGER_ID)))
+        name = f"{first} {last}".strip() or None   # no first and no last name = VACANT
+        if not pos_id:
+            if not name:
+                continue
+            pos_id = f"{NO_POSITION}{person or name}"   # a person with no position, e.g. a co-op student
         seats.append(Seat(
             pos_id=pos_id,
-            reports_to="",   # filled in from Manager ID below
+            reports_to=_norm_id(get(row, COL_REPORTS_TO)),
             title=_clean(get(row, COL_JOB_TITLE)) or _clean(get(row, COL_TITLE)),
             job=_norm_job(get(row, COL_JOB)),
             name=name,
@@ -263,35 +265,49 @@ def _read_rows(path: Path, ws) -> list[Seat]:
             manager_name=_clean(get(row, COL_MANAGER)),
             person_id=person,
             emp_type=_clean(get(row, COL_EMP_TYPE)),
-            codes=_row_codes(person, get(row, COL_STATUS), get(row, COL_FTE),
+            codes=_row_codes(name, get(row, COL_STATUS), get(row, COL_FTE),
                              get(row, COL_EMP_TYPE), get(row, COL_CODE)),
             division=_clean(get(row, COL_DIV)),
             department=_clean(get(row, COL_DEPT)),
         ))
-    _link_by_manager_id(seats, manager_ids)
     _add_transfer_codes(seats)   # across the whole file, so transfers between divisions show
     return seats
 
 
-def _link_by_manager_id(seats: list[Seat], manager_ids: list[str]) -> None:
-    """"Manager ID" is the manager's Person ID External. Point each seat at that
-    person's position (their regular one if they hold several). A manager not in the file gets a placeholder id,
-    drawn as the grey "Reports To" box with the Manager Name."""
-    position_of: dict[str, str] = {}
-    for s in sorted(seats, key=lambda s: s.temporary):   # regular positions win
-        if s.person_id:
-            position_of.setdefault(s.person_id, s.pos_id)
-    for s, mid in zip(seats, manager_ids):
-        if mid:
-            s.reports_to = position_of.get(mid, f"{OUTSIDE_MANAGER}{mid}")
+def find_root(seats: list[Seat]) -> str | None:
+    """Position ID of the Mayor: by Position ID, else Job Code, else Job Title."""
+    ids = {s.pos_id for s in seats}
+    if ROOT_POS_ID in ids:
+        return ROOT_POS_ID
+    for test in (lambda s: s.job.upper() == ROOT_JOB, lambda s: s.title.lower() == ROOT_TITLE.lower()):
+        hit = next((s.pos_id for s in seats if test(s)), None)
+        if hit:
+            return hit
+    return None
 
 
 @dataclass
 class Chart:
     """One org chart: the positions of one division."""
     key: str             # Division Name as in the file (Department Name if the division is blank)
-    title: str           # "Technology Innovation and Services Division – Corporate Services Department"
+    title: str           # "Technology Innovation and Services Division - Corporate Services Department"
     seats: list[Seat]
+    root: str | None = None   # Position ID drawn first, at the top (the Mayor)
+
+
+def div_dept_title(division: str, department: str) -> str:
+    """'FIN-Revenue Division', 'FIN-Financial Services Department'
+    -> 'Revenue Division - Financial Services Department'."""
+    parts = [_strip_prefix(x) for x in (division, department) if x]
+    return " - ".join(dict.fromkeys(parts))   # "Data Migration - Data Migration" -> once
+
+
+def whole_chart(seats: list[Seat], fallback: str) -> Chart | None:
+    """One chart for the whole file, starting at the Mayor; None if there is no Mayor."""
+    root = find_root(seats)
+    if root is None:
+        return None
+    return Chart(fallback, "Organization Chart", seats, root)
 
 
 def split_by_division(seats: list[Seat], fallback: str) -> list[Chart]:
@@ -309,22 +325,22 @@ def split_by_division(seats: list[Seat], fallback: str) -> list[Chart]:
         div = Counter(s.division for s in ss).most_common(1)[0][0]
         dept = Counter(s.department for s in ss if s.department).most_common(1)
         parts = [_strip_prefix(x) for x in (div, dept[0][0] if dept else "") if x]
-        parts = list(dict.fromkeys(parts))            # "Data Migration – Data Migration" -> once
-        charts.append(Chart(key, " – ".join(parts) or fallback, ss))
+        charts.append(Chart(key, div_dept_title(div, dept[0][0] if dept else "") or fallback, ss))
     charts.sort(key=lambda ch: ch.key.lower())
     return charts
 
 
 # ================================================================= tree build
 def _group(seats: list[Seat], with_reports: set[str] = frozenset()) -> list[Box]:
-    """Group seats into boxes by (Job Title, manager, temporary), keeping
-    first-seen order: the same Job Title under different managers is split.
+    """Group seats into boxes by (Job Code, Reports To Position ID, temporary),
+    keeping first-seen order: the same Job Code under different positions is split.
     with_reports: positions someone reports to; each of those gets a box of its
-    own, even when others have the same Job Title."""
+    own, even when others have the same Job Code."""
     groups: dict[tuple, list[Seat]] = {}
     for s in seats:
-        own = (s.pos_id, s.person_id) if s.pos_id in with_reports else None
-        groups.setdefault((s.title.lower(), s.reports_to, s.temporary, own), []).append(s)
+        own = s.pos_id if s.pos_id in with_reports else None
+        key = s.job.lower() or s.title.lower()
+        groups.setdefault((key, s.reports_to, s.temporary, own), []).append(s)
     boxes = []
     for (_, _, temp, _), ss in groups.items():
         title = Counter(s.title for s in ss).most_common(1)[0][0]
@@ -334,7 +350,9 @@ def _group(seats: list[Seat], with_reports: set[str] = frozenset()) -> list[Box]
     return boxes
 
 
-def build_tree(seats: list[Seat]) -> list[Box]:
+def build_tree(seats: list[Seat], root: str | None = None) -> list[Box]:
+    """root: Position ID whose tree comes first (the Mayor); it is a top box even
+    if its Reports To Position ID is filled in."""
     pos_ids = {s.pos_id for s in seats}
     managers = {s.reports_to for s in seats} & pos_ids   # positions with someone reporting to them
     by_parent: dict[str, list[Seat]] = {}
@@ -360,8 +378,12 @@ def build_tree(seats: list[Seat]) -> list[Box]:
     roots: list[Box] = []
     outside: dict[str, list[Seat]] = {}
     for s in seats:
-        if s.reports_to not in pos_ids or s.reports_to == s.pos_id:
+        if s.pos_id == root:
+            outside.setdefault("", []).append(s)
+        elif s.reports_to not in pos_ids or s.reports_to == s.pos_id:
             outside.setdefault(s.reports_to, []).append(s)
+    if "" in outside:   # top boxes with no manager at all; the root first
+        outside = {"": sorted(outside[""], key=lambda s: s.pos_id != root), **outside}
     for ext_id, ss in outside.items():
         kids = _group(ss, managers)
         if ext_id and ext_id != ss[0].pos_id:
@@ -551,9 +573,36 @@ def layout(box: Box) -> Placed:
     return layout_group([box])
 
 
+def layout_pair(heads: list[Box]) -> Placed:
+    """An interim box and its real position side by side, joined by a small cap
+    above so one connector reaches both. Each keeps its own reports below it:
+    nobody is drawn as reporting to both."""
+    subs = [layout_group([b]) for b in heads]
+    gap = H_GAP if any(b.children for b in heads) else PAIR_GAP
+    p = Placed(0, 0, 0)
+    x, anchors = 0.0, []
+    for s in subs:
+        bx, ln = s.shifted(x, 0)
+        p.boxes += bx
+        p.lines += ln
+        anchors.append(x + s.anchor)
+        p.height = max(p.height, s.height)
+        x += s.width + gap
+    p.width = x - gap
+    cap = -V_GAP / 4
+    p.lines.append((anchors[0], cap, anchors[-1], cap))
+    for a in anchors:
+        p.lines.append((a, cap, a, 0))
+    p.anchor = (anchors[0] + anchors[-1]) / 2
+    p.anchor_top = cap
+    return p
+
+
 def layout_group(heads: list[Box]) -> Placed:
-    """Lay out one box, or an interim box + real box side by side, with all their
-    reports below. y grows downward; (0,0) is the top-left of the subtree."""
+    """Lay out one box with all its reports below, or an interim pair (see
+    layout_pair). y grows downward; (0,0) is the top-left of the subtree."""
+    if len(heads) > 1:
+        return layout_pair(heads)
     hs = [box_height(b) for b in heads]
     ws = [box_width(b) for b in heads]
     h = max(hs)
@@ -596,10 +645,20 @@ def layout_group(heads: list[Box]) -> Placed:
         # all reports are leaves: stack them under the box(es), offset right
         stack = layout_stack(leaves)
         drop = V_GAP / 2
+        join_y = h + drop - STACK_GAP / 2
+        if stack.width > 2 * head_w:
+            # the leaves wrap into several columns: centre the box(es) above them
+            hx = max(stack.width / 2 - head_w / 2, 0)
+            p = Placed(max(stack.width, hx + head_w), h + drop + stack.height, hx + head_w / 2)
+            place_heads(p, hx)
+            bx, ln = stack.shifted(0, join_y)
+            p.boxes += bx
+            p.lines += ln
+            drop_lines(p, hx, join_y, [stack.anchor])
+            return p
         dx = max(head_w / 2 - stack.anchor - STACK_INDENT, 0)
         p = Placed(max(head_w, dx + stack.width), h + drop + stack.height, head_w / 2)
         place_heads(p, 0)
-        join_y = h + drop - STACK_GAP / 2
         bx, ln = stack.shifted(dx, join_y)
         p.boxes += bx
         p.lines += ln
@@ -618,7 +677,9 @@ def layout_group(heads: list[Box]) -> Placed:
         x += sub.width + H_GAP
     row_w = x - H_GAP
     anchors = [o + sub.anchor for o, sub in zip(offsets, subs)]
-    parent_x = (anchors[0] + anchors[-1]) / 2 - head_w / 2
+    # centred over the whole row of reports (a stacked column at the end
+    # sticks out to the right of its connector, so not over the connectors)
+    parent_x = row_w / 2 - head_w / 2
     shift = -min(parent_x, 0)
     parent_x += shift
 
@@ -637,8 +698,22 @@ def layout_group(heads: list[Box]) -> Placed:
     return p
 
 
+def centre_on_anchor(p: Placed) -> Placed:
+    """Pad the narrower side so the top box sits in the middle of the width."""
+    left, right = p.anchor, p.width - p.anchor
+    if left < right:
+        dx = right - left
+        p.boxes, p.lines = p.shifted(dx, 0)
+        p.anchor += dx
+    p.width += abs(right - left)
+    return p
+
+
 def layout_forest(groups: list[list[Box]]) -> Placed:
-    """Several trees side by side. Each group is one box, or an interim pair."""
+    """Several trees side by side. Each group is one box, or an interim pair.
+    A single tree is padded so its top box is centred on the page."""
+    if len(groups) == 1:
+        return centre_on_anchor(layout_group(groups[0]))
     p = Placed(0, 0, 0)
     x = 0
     for g in groups:
@@ -690,7 +765,6 @@ def draw_box(c: canvas.Canvas, x, y_top, w, h, box: Box, page_h):
 
 
 LEGEND_CODES = [
-    ("l", "on leave"),
     ("PT", "part-time"),
 ]
 LEGEND_BOXES = [
@@ -766,7 +840,7 @@ def paginate(roots: list[Box], max_w: float, max_h: float, first_page: int = 1) 
                 hs = [replace(parent, children=hs)]
             return hs
 
-        if fits(layout_group(top(heads))):
+        if fits(layout_forest([top(heads)])):
             pages.append(PageSpec([top(heads)], crumbs, from_ref))
             return
         clusters, leaves = row_clusters([c for b in heads for c in b.children])
@@ -783,7 +857,7 @@ def paginate(roots: list[Box], max_w: float, max_h: float, first_page: int = 1) 
                         for h in heads])
 
         def fits_with(ids: set[int]) -> bool:
-            return fits(layout_group(under(ids)))
+            return fits(layout_forest([under(ids)]))
 
         items: list[set[int]] = []
         deferred: list[tuple[list[Box], int]] = []
@@ -865,7 +939,7 @@ def fit_text(text: str, font: str, size: float, width: float) -> str:
 
 
 def chart_pages(chart: Chart, page: str, split: bool, first_page: int) -> list[PageSpec]:
-    roots = build_tree(chart.seats)
+    roots = build_tree(chart.seats, chart.root)
     if page == "auto" or not split:
         return [PageSpec([[r] for r in roots])]
     page_w, page_h = PAGES[page]
@@ -874,23 +948,53 @@ def chart_pages(chart: Chart, page: str, split: bool, first_page: int) -> list[P
     return paginate(roots, max_w, max_h, first_page)
 
 
-def chart_stats(chart: Chart, complement: int | None) -> tuple[str, str]:
+def _page_seats(groups) -> list[Seat]:
+    out: list[Seat] = []
+
+    def walk(b: Box):
+        if not b.external:
+            out.extend(b.seats)
+        for k in b.children:
+            walk(k)
+
+    for g in groups:
+        for b in g:
+            walk(b)
+    return out
+
+
+def page_title(spec: PageSpec, chart: Chart) -> str:
+    """The Mayor's chart spans the whole organization, so each page is titled
+    from the Division Name and Department Name most of its seats are in."""
+    if chart.root is None:
+        return chart.title
+    pairs = Counter((s.division, s.department) for s in _page_seats(spec.groups))
+    if not pairs:
+        return chart.title
+    div, dept = pairs.most_common(1)[0][0]
+    return div_dept_title(div, dept) or chart.title
+
+
+def chart_stats(chart: Chart, complement: int | None, show_complement: bool = False) -> tuple[str | None, str]:
     seats = chart.seats
     positions = {s.pos_id for s in seats if not s.pos_id.startswith(NO_POSITION)}
-    filled = len({s.person_id for s in seats if s.person_id})
+    filled = len({s.person_id or id(s) for s in seats if s.name})
     vacant = sum(1 for s in seats if not s.name)
-    if complement is None:
-        if any(s.emp_type for s in seats):
-            # approved core complement = regular positions (not temporary, not students)
-            complement = len({s.pos_id for s in seats if "regular" in s.emp_type.lower()})
-        else:
-            # no Position_Employment Type in the file: count every position
-            complement = len(positions)
-    return (f"Approved Core Complement: {complement}",
+    if not show_complement:
+        complement_text = None
+    elif complement is None and any(s.emp_type for s in seats):
+        # approved core complement = regular positions (not temporary, not students)
+        complement_text = len({s.pos_id for s in seats if "regular" in s.emp_type.lower()})
+    else:
+        # a typed number, or no Position_Employment Type in the file: count every position
+        complement_text = complement if complement is not None else len(positions)
+    if complement_text is not None:
+        complement_text = f"Approved Core Complement: {complement_text}"
+    return (complement_text,
             f"Positions: {len(positions)}   Employees: {filled}   Vacant: {vacant}")
 
 
-def draw_page(c: canvas.Canvas, spec: PageSpec, chart: Chart, stats: tuple[str, str], page: str,
+def draw_page(c: canvas.Canvas, spec: PageSpec, chart: Chart, stats: tuple[str | None, str], page: str,
               number: int, total: int, updated: str, source: str, logo: Path | None) -> float:
     """Draw one page; returns the scale used."""
     tree = layout_forest(spec.groups)
@@ -913,10 +1017,11 @@ def draw_page(c: canvas.Canvas, spec: PageSpec, chart: Chart, stats: tuple[str, 
                     width=lh * LOGO_RATIO, mask="auto")
     c.setFont(FONT_BOLD, 14)
     c.drawCentredString(page_w / 2, page_h - MARGIN - 6,
-                        fit_text(chart.title, FONT_BOLD, 14, page_w - 2 * (MARGIN + 130)))
+                        fit_text(page_title(spec, chart), FONT_BOLD, 14, page_w - 2 * (MARGIN + 130)))
     c.setFont(FONT_BOLD, 10)
     c.drawCentredString(page_w / 2, page_h - MARGIN - 21, f"Updated {updated}")
-    for text, size, y in ((stats[0], 10, page_h - MARGIN - 32), (stats[1], 8, page_h - MARGIN - 54)):
+    pills = [(stats[0], 10), (stats[1], 8)] if stats[0] else [(stats[1], 8)]
+    for (text, size), y in zip(pills, (page_h - MARGIN - 32, page_h - MARGIN - 54)):
         c.setFont(FONT_BOLD, size)
         sw = stringWidth(text, FONT_BOLD, size) + 22
         c.roundRect(page_w - MARGIN - sw, y, sw, size + 9, (size + 9) / 2)
@@ -974,7 +1079,7 @@ PDF_MODES = {"one": "all divisions in one PDF", "per-division": "one PDF per div
 
 def render(path: Path, out_dir: Path, page: str, updated: str, split: bool = True,
            logo: Path | None = None, complement: int | None = None, pdf: str = "one",
-           log=print, stem: str | None = None) -> list[Path]:
+           log=print, stem: str | None = None, show_complement: bool = False) -> list[Path]:
     """Render one Excel file, one chart per division. Returns the PDFs written.
 
     pdf="one":          <out_dir>/<file>_orgchart.pdf, a bookmark per division
@@ -987,8 +1092,9 @@ def render(path: Path, out_dir: Path, page: str, updated: str, split: bool = Tru
     if not seats:
         log(f"  skipped {path.name}: no rows")
         return []
-    charts = split_by_division(seats, path.stem)
-    if complement is not None and len(charts) > 1:
+    whole = whole_chart(seats, path.stem) if pdf == "one" else None
+    charts = [whole] if whole else split_by_division(seats, path.stem)
+    if show_complement and complement is not None and len(charts) > 1:
         log(f"  note: {path.name} has {len(charts)} divisions; --complement is ignored, "
             "each division's complement is counted from the data")
         complement = None
@@ -1006,7 +1112,7 @@ def render(path: Path, out_dir: Path, page: str, updated: str, split: bool = Tru
             # two divisions can clean up to the same name ("A/B", "A?B"): never overwrite
             out = folder / f"{unique_name(safe_filename(ch.key), used)}.pdf"
             specs = chart_pages(ch, page, split, 1)
-            stats = chart_stats(ch, complement)
+            stats = chart_stats(ch, complement, show_complement)
             c = canvas.Canvas(str(out))
             c.setTitle(f"Org Chart - {ch.title}")
             for i, spec in enumerate(specs, 1):
@@ -1021,7 +1127,7 @@ def render(path: Path, out_dir: Path, page: str, updated: str, split: bool = Tru
     plan, next_page = [], 1
     for ch in charts:
         specs = chart_pages(ch, page, split, next_page)
-        plan.append((ch, specs, chart_stats(ch, complement)))
+        plan.append((ch, specs, chart_stats(ch, complement, show_complement)))
         next_page += len(specs)
     total = next_page - 1
     c = canvas.Canvas(str(out))
@@ -1031,9 +1137,13 @@ def render(path: Path, out_dir: Path, page: str, updated: str, split: bool = Tru
         c.bookmarkPage(f"div{k}")
         c.addOutlineEntry(ch.title, f"div{k}", level=0)
         for spec in specs:
+            if len(specs) > 1:   # a bookmark per page, named after its top box
+                c.bookmarkPage(f"p{number}")
+                heads = " / ".join(b.title for b in spec.groups[0])
+                c.addOutlineEntry(f"{number}. {heads}", f"p{number}", level=1)
             scales.append(draw_page(c, spec, ch, stats, page, number, total, updated, path.name, logo))
             number += 1
-    if len(plan) > 1:
+    if len(plan) > 1 or total > 1:
         c.showOutline()
     c.save()
     log(f"  {path.name} -> {out}  ({len(seats)} rows, {len(charts)} division(s), {total} page(s), "
@@ -1064,7 +1174,8 @@ def find_excel_files(folder: Path) -> list[Path]:
 
 def generate(files: list[Path], out_dir: Path, page: str = "tabloid", split: bool = True,
              logo: Path | None = DEFAULT_LOGO, complement: int | None = None,
-             updated: str | None = None, pdf: str = "one", log=print) -> list[Path]:
+             updated: str | None = None, pdf: str = "one", log=print,
+             show_complement: bool = False) -> list[Path]:
     """Render each Excel file, one chart per division (see render). Returns the PDFs written."""
     global LOGO_RATIO
     updated = updated or today_text()
@@ -1085,7 +1196,8 @@ def generate(files: list[Path], out_dir: Path, page: str = "tabloid", split: boo
         stem = unique_name(f.stem, stems)
         try:
             written += render(f, Path(out_dir), page, updated, split=split, logo=logo,
-                              complement=complement, pdf=pdf, log=log, stem=stem)
+                              complement=complement, pdf=pdf, log=log, stem=stem,
+                              show_complement=show_complement)
         except PermissionError as e:
             log(f"  ERROR {f.name}: cannot write {e.filename or 'the PDF'} - "
                 "is it open in a PDF viewer? Close it and try again.")
@@ -1112,8 +1224,10 @@ def main(argv=None):
                     help="with a fixed --page, keep everything on one page instead of splitting")
     ap.add_argument("--logo", type=Path, default=DEFAULT_LOGO,
                     help='logo image for the top-left corner; use --logo "" for none')
+    ap.add_argument("--show-complement", action="store_true",
+                    help="show the Approved Core Complement box (default: not shown)")
     ap.add_argument("--complement", type=_non_negative,
-                    help="Approved Core Complement to show, for a file with one division "
+                    help="with --show-complement: the number to show, for a file with one chart "
                          "(default: count of Regular positions in each division)")
     ap.add_argument("--pdf", choices=list(PDF_MODES), default="one",
                     help="one = all divisions in one PDF (default); per-division = a PDF per division")
@@ -1124,7 +1238,8 @@ def main(argv=None):
     if not files:
         sys.exit(f"No Excel files found in {args.data}")
     logo = args.logo if args.logo and str(args.logo) not in ("", ".") else None
-    generate(files, args.out, args.page, not args.no_split, logo, args.complement, args.date, args.pdf)
+    generate(files, args.out, args.page, not args.no_split, logo, args.complement, args.date, args.pdf,
+             show_complement=args.show_complement)
 
 
 if __name__ == "__main__":

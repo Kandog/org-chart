@@ -59,6 +59,7 @@ class App(tk.Tk):
         self.pdf_mode = tk.StringVar(value=mode if mode in orgchart.PDF_MODES else "one")
         self.date = tk.StringVar(value=orgchart.today_text())
         self.complement = tk.StringVar(value="")
+        self.show_complement = tk.BooleanVar(value=s.get("show_complement", False))
         self.use_logo = tk.BooleanVar(value=s.get("use_logo", True))
         # blank = the built-in logo; only a custom image path is shown/saved
         saved_logo = s.get("logo", "")
@@ -72,6 +73,7 @@ class App(tk.Tk):
         self.source.trace_add("write", lambda *_: self._update_found())
         self.page.trace_add("write", lambda *_: self._update_states())
         self.use_logo.trace_add("write", lambda *_: self._update_states())
+        self.show_complement.trace_add("write", lambda *_: self._update_states())
         self._update_found()
         self._update_states()
         self.after(100, self._drain)
@@ -124,8 +126,10 @@ class App(tk.Tk):
         ttk.Label(op, text="Approved Core Complement:").grid(row=4, column=0, sticky="w", **pad)
         f = ttk.Frame(op)
         f.grid(row=4, column=1, columnspan=3, sticky="w")
-        ttk.Entry(f, textvariable=self.complement, width=10).pack(side="left", padx=6)
-        ttk.Label(f, text="leave blank to count positions per division from the data (a number is used only for a one-division file)",
+        ttk.Checkbutton(f, text="Show", variable=self.show_complement).pack(side="left", padx=6)
+        self.complement_entry = ttk.Entry(f, textvariable=self.complement, width=10)
+        self.complement_entry.pack(side="left", padx=6)
+        ttk.Label(f, text="leave blank to count Regular positions from the data (a number is used only for a one-chart file)",
                   foreground="#555").pack(side="left")
 
         ttk.Label(op, text="Logo:").grid(row=5, column=0, sticky="w", **pad)
@@ -223,6 +227,7 @@ class App(tk.Tk):
         st = ["!disabled"] if self.use_logo.get() else ["disabled"]
         self.logo_entry.state(st)
         self.logo_btn.state(st)
+        self.complement_entry.state(["!disabled"] if self.show_complement.get() else ["disabled"])
 
     # ------------------------------------------------------------------ run
     def _write(self, text: str):
@@ -248,7 +253,7 @@ class App(tk.Tk):
             return
         comp_txt = self.complement.get().strip()
         complement = None
-        if comp_txt:
+        if comp_txt and self.show_complement.get():
             try:
                 complement = int(comp_txt)
                 if complement < 0:
@@ -264,7 +269,7 @@ class App(tk.Tk):
 
         kwargs = dict(files=files, out_dir=Path(dest), page=self._page_key(), split=self.split.get(),
                       logo=logo, complement=complement, updated=self.date.get().strip() or None,
-                      pdf=self.pdf_mode.get())
+                      pdf=self.pdf_mode.get(), show_complement=self.show_complement.get())
         self._save_settings()
         self._write(f"Generating {len(files)} chart(s) -> {dest}")
         self.gen_btn.state(["disabled"])
@@ -316,7 +321,7 @@ class App(tk.Tk):
         data = {
             "source": self.source.get(), "dest": self.dest.get(), "page": self._page_key(),
             "split": self.split.get(), "pdf": self.pdf_mode.get(), "use_logo": self.use_logo.get(), "logo": self.logo.get(),
-            "open_when_done": self.open_when_done.get(),
+            "open_when_done": self.open_when_done.get(), "show_complement": self.show_complement.get(),
         }
         try:
             SETTINGS_FILE.parent.mkdir(parents=True, exist_ok=True)

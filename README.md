@@ -39,16 +39,23 @@ program will pick that folder automatically.
 5. The messages at the bottom show each file as it's made, and the PDF opens
    when it's finished.
 
-Each **Division Name** in the file gets its own chart, with its own title
-and totals. A file with the whole city makes one chart per division; a file
-with one division (like `TIS.xlsx`) makes one chart. Rows with a blank
-Division Name are charted by their Department Name instead.
+A file with the **Mayor** (Position ID `12007`, Job Code `MA01`, Job Title
+*Mayor*) makes one chart for the whole organization that always starts at the
+Mayor: everyone who reports to the Mayor, then everyone who reports to them,
+and so on. If position `12007` isn't in the file, the first row with Job Code
+`MA01` (or else Job Title *Mayor*) is used. A position whose *Reports To
+Position ID* is blank or not in the file is drawn after the Mayor's chart.
+
+A file without a Mayor (like `TIS.xlsx`) gets a chart per **Division Name**
+instead, with its own title and totals. Rows with a blank Division Name are
+charted by their Department Name.
 
 With **PDF output** set to *All divisions in one PDF* (the default), each
 Excel file becomes one PDF named `<file name>_orgchart.pdf`, for example
-`TIS.xlsx` becomes `TIS_orgchart.pdf`. The divisions follow each other,
-sorted by the full Division Name (so `CAO-...` comes before `COR-...`), and the PDF's bookmarks list them so you can jump to
-one. With *One PDF per division*, each division becomes its own PDF in a
+`Positions_New.xlsx` becomes `Positions_New_orgchart.pdf`. The PDF's
+bookmarks list every page by its top box, so you can jump to a branch. In a
+file without a Mayor, the divisions follow each other, sorted by the full
+Division Name (so `CAO-...` comes before `COR-...`). With *One PDF per division*, each division becomes its own PDF in a
 folder named `<file name>_orgchart`, for example
 `Positions_count_orgchart\COR-Technology Innovation and Services Division.pdf`.
 Making it again replaces the old PDFs.
@@ -63,39 +70,47 @@ The program remembers your folders and options for next time.
 | **Split wide charts across pages** | If the chart is too big to read on one page, it's split into as many pages as needed, so text is never shrunk below 80%. A branch that doesn't fit is shown as its manager's box with **See page N**, and that branch continues on its own page(s). The line under the date shows where a page sits in the organization (for example *Mayor › Chief Administrative Officer*) and which page it continues from. A box with more than 40 names lists them in several columns. Turn it off to squeeze everything onto one page. |
 | **PDF output** | *All divisions in one PDF*, or *One PDF per division* (see above). |
 | **"Updated" date** | The date printed under the title. Defaults to today. |
-| **Approved Core Complement** | The number in the top-right box. Leave it blank to count it for each division from the data (see below), or type the approved number. A typed number is only used when the file has one division. |
+| **Approved Core Complement** | Not shown by default. Tick **Show** to add the box at the top right. Leave the number blank to count it from the data (see below), or type the approved number. A typed number is only used when the file makes one chart. |
 | **Logo** | Untick **Show logo** for no logo. Leave the path blank for the Kitchener logo, or click **Image...** to use a different picture. |
 | **Open the PDF when finished** | Opens the PDFs once they are made (the first 5, if you make many at once). |
 
 ### Reading the chart
 
-- **Each box** is one *Job Title* under one manager. People with the same
-  Job Title but a different *Manager ID* are in separate boxes.
-  Anyone who has people reporting to them gets a box of their own, even if
-  others under the same manager have the same Job Title (for example, three
+- **Lines** go from each position to the position in its *Reports To
+  Position ID*.
+- **Each box** is one *Job Code* reporting to one position. Rows with the
+  same Job Code and the same *Reports To Position ID* share a box; the same
+  Job Code under a different position is a separate box.
+  A position that has people reporting to it gets a box of its own, even if
+  others under the same position have the same Job Code (for example, three
   *Deputy Fire Chief* boxes, each with its own team below).
   - Job Title
-  - `(Job Code)` followed by the number of positions in the box (just the
-    number if people in the box have different job codes)
-  - One line per position: the employee's legal first and last name, or
-    **VACANT** if nobody is in it
+  - `(Job Code)` followed by the number of rows (seats) in the box
+  - One line per row: the employee's legal first and last name, or
+    **VACANT** if both *Legal First Name* and *Legal Last Name* are empty
 - **Double border**: the position has people reporting to it.
 - **Dashed border**: a temporary position or employee. Temporary positions
   get their own box, separate from the permanent positions with the same job code.
+- **Centred**: the top box of every page sits in the middle of the page, and
+  each box is centred over the people who report to it.
 - **Interim/Acting positions** are shown right beside the permanent
   position they cover (for example *Interim Manager of Systems Architecture
   and Development* next to *Manager of Systems Architecture and
-  Development*), and their staff are drawn underneath the pair.
-- **Grey box at the top**: the person this division reports to, whose
-  position is outside the division (for example the General Manager).
+  Development*). Each keeps its own staff underneath it, so nobody is drawn
+  as reporting to both.
+- **Grey box at the top** (only in a chart per division): the position this
+  division reports to, which is outside the division (for example the
+  General Manager), with its *Manager Name*.
 - **People with no Position ID** (for example co-op students) are still
-  shown, in the box for their Job Title under their manager.
+  shown, in the box for their Job Code under the position they report to.
 - **Title**: the Division Name and Department Name without their prefix, for
   example *COR-Technology Innovation and Services Division* and
   *COR-Corporate Services Department* become *Technology Innovation and
-  Services Division – Corporate Services Department*.
-- **Top-right boxes**: *Approved Core Complement*, and the number of
-  positions, employees and vacancies in that division.
+  Services Division - Corporate Services Department*. On the Mayor's chart,
+  which covers many divisions, each page is titled from the Division and
+  Department most of the people on that page are in.
+- **Top-right box**: the number of positions, employees and vacancies in
+  the chart, plus *Approved Core Complement* above it if you turned it on.
 
 #### Codes after names
 
@@ -107,8 +122,8 @@ The program remembers your folders and options for next time.
 | `PT` | part-time | *Position_Employment Type* says "Part Time", or *FTE* is less than 1 |
 
 The code is written right after the name, for example *Scott Simpson(l)* or
-*Jane Doe(l, PT)*. The legend on the chart lists `l` and `PT`; the `tt`/`ttf`
-transfer codes still appear on names but aren't listed in the legend.
+*Jane Doe(l, PT)*. The legend on the chart lists only `PT`; the `l` and
+`tt`/`ttf` codes still appear on names but aren't listed in the legend.
 
 The HR export doesn't always contain this information. To add a code by
 hand, add a column called **`Org Chart Code`** to the Excel file and type
@@ -131,18 +146,18 @@ The first sheet is used, and the first row must be the column headings.
 | Column | Used for |
 |---|---|
 | Position ID | Unique ID of the position |
-| Job Title (or Position Title) | Groups people into one box, and is the box title. *Position Title* is used if there is no Job Title. |
-| Job Code | Shown under the title (as 4 digits, e.g. `0050`) |
-| Legal First Name, Legal Last Name | Names in the box |
-| Person ID External | Who is in the position. **Empty means VACANT.** A person with no Position ID still gets a box. |
-| Manager ID | The manager's *Person ID External*. Draws the lines, and splits a Job Title into separate boxes when people have different managers. |
+| Reports To Position ID | The *Position ID* this position reports to. Draws the lines, and splits a Job Code into separate boxes when they report to different positions. |
+| Job Code | Groups rows into one box; shown under the title (as 4 digits, e.g. `0050`) |
+| Job Title (or Position Title) | The box title. *Position Title* is used if there is no Job Title. |
+| Legal First Name, Legal Last Name | Names in the box. **Both empty means VACANT.** |
 
 **Optional** (used if present):
 
 | Column | Used for |
 |---|---|
 | Division Name, Department Name | One chart per division; chart title (a prefix such as `COR-` is removed) |
-| Manager Name | Name in the grey top box |
+| Manager Name | Name in the grey top box (chart per division) |
+| Person ID External | Finds people in two positions (`tt`/`ttf` codes) and counts each employee once |
 | Position_Employment Type | Temporary (dashed box), Regular (complement), Part Time (`PT`) |
 | Employment Status | On leave (`l`) |
 | FTE | Part-time (`PT`) if less than 1 |
@@ -158,9 +173,9 @@ Other columns are ignored.
 | `ERROR ...: missing columns [...]` | The Excel headings don't match. Check the spelling of the required columns above. |
 | `ERROR` mentioning *Permission denied* | The PDF is open in a PDF viewer. Close it and generate again. |
 | "No Excel files (.xlsx) in this folder" | The folder has no `.xlsx` files. Old `.xls` files aren't supported; open them in Excel and use **Save As** with *Excel Workbook (.xlsx)*. |
-| A box is in the wrong place | Check *Manager ID* for that row in Excel: it must be the manager's *Person ID External*. |
-| A person is missing or shows VACANT | Check that *Person ID External* is filled in for that row. |
-| Interim box isn't beside the real position | The two must report to the same manager, and the titles must match apart from the word "Interim"/"Acting", "of", commas and text in brackets. |
+| A box is in the wrong place | Check *Reports To Position ID* for that row in Excel: it must be the *Position ID* of the position it reports to. |
+| A person is missing or shows VACANT | Check that *Legal First Name* or *Legal Last Name* is filled in for that row. |
+| Interim box isn't beside the real position | The two must report to the same position, and the titles must match apart from the word "Interim"/"Acting", "of", commas and text in brackets. |
 
 ### Running without the window
 
@@ -181,7 +196,8 @@ any messages, so check the output folder):
 | `--no-split` | Keep each division on one page |
 | `--pdf one\|per-division` | All divisions in one PDF (default), or a PDF per division |
 | `--date "October 20, 2025"` | Text after "Updated" |
-| `--complement 63` | Approved Core Complement (only for a file with one division) |
+| `--show-complement` | Show the Approved Core Complement box (not shown by default) |
+| `--complement 63` | With `--show-complement`: the number to show (only for a file that makes one chart) |
 | `--logo PATH` / `--logo ""` | Different logo / no logo |
 
 ---
