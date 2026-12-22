@@ -4,6 +4,7 @@ output/
 *.xlsx
 *.xlsm
 *.pdf
+*.zip
 
 # local settings (absolute paths)
 orgchart_gui_settings.json
@@ -13,3 +14,6 @@ orgchart_gui_settings.json
 build/
 dist/
 __pycache__/
+
+# local security review notes
+security-review/
