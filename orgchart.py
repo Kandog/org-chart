@@ -1136,11 +1136,14 @@ def render(path: Path, out_dir: Path, page: str, updated: str, split: bool = Tru
     for k, (ch, specs, stats) in enumerate(plan):
         c.bookmarkPage(f"div{k}")
         c.addOutlineEntry(ch.title, f"div{k}", level=0)
+        last_title = None
         for spec in specs:
-            if len(specs) > 1:   # a bookmark per page, named after its top box
+            title = page_title(spec, ch)
+            if ch.root is not None and len(specs) > 1 and title != last_title:
+                # the Mayor's chart: a bookmark at the first page of each division
                 c.bookmarkPage(f"p{number}")
-                heads = " / ".join(b.title for b in spec.groups[0])
-                c.addOutlineEntry(f"{number}. {heads}", f"p{number}", level=1)
+                c.addOutlineEntry(title, f"p{number}", level=1)
+            last_title = title
             scales.append(draw_page(c, spec, ch, stats, page, number, total, updated, path.name, logo))
             number += 1
     if len(plan) > 1 or total > 1:

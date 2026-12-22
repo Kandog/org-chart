@@ -53,7 +53,8 @@ charted by their Department Name.
 With **PDF output** set to *All divisions in one PDF* (the default), each
 Excel file becomes one PDF named `<file name>_orgchart.pdf`, for example
 `Positions_New.xlsx` becomes `Positions_New_orgchart.pdf`. The PDF's
-bookmarks list every page by its top box, so you can jump to a branch. In a
+bookmarks list each division by its page title (for example *Legal Services
+Division - Corporate Services Department*) and jump to its first page. In a
 file without a Mayor, the divisions follow each other, sorted by the full
 Division Name (so `CAO-...` comes before `COR-...`). With *One PDF per division*, each division becomes its own PDF in a
 folder named `<file name>_orgchart`, for example
